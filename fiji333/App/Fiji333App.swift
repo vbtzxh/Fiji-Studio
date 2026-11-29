@@ -635,6 +635,65 @@ func makeElement(_ kind: Kind) -> Element {
     return e
 }
 
+struct PhoneSize: Identifiable {
+    let name: String
+    let w: Double
+    let h: Double
+    var id: String { name }
+
+    static let all: [PhoneSize] = [
+        PhoneSize(name: "SE / 8", w: 375, h: 667),
+        PhoneSize(name: "mini", w: 375, h: 812),
+        PhoneSize(name: "12 / 13 / 14", w: 390, h: 844),
+        PhoneSize(name: "15 / 16", w: 393, h: 852),
+        PhoneSize(name: "16 Pro", w: 402, h: 874),
+        PhoneSize(name: "XR / 11", w: 414, h: 896),
+        PhoneSize(name: "Plus / Pro Max", w: 430, h: 932),
+        PhoneSize(name: "16 Pro Max", w: 440, h: 956)
+    ]
+
+    // The size chosen in Settings.
+    static var preferred: (w: Double, h: Double) {
+        let w = UserDefaults.standard.double(forKey: "phoneW")
+        let h = UserDefaults.standard.double(forKey: "phoneH")
+        return (w >= 100 ? w : 390, h >= 100 ? h : 844)
+    }
+}
+
+enum FitMode: String, CaseIterable, Identifiable {
+    case fit = "Fit (may show bars)"
+    case fill = "Fill (may crop edges)"
+    case stretch = "Stretch to screen"
+    var id: String { rawValue }
+}
+
+extension Frame {
+    // Changes the screen size and keeps layers in the same relative places.
+    mutating func resize(_ newWidth: Double, _ newHeight: Double) {
+        let oldWidth = w
+        let oldHeight = h
+        let sx = newWidth / oldWidth
+        let sy = newHeight / oldHeight
+        for i in elements.indices {
+            let old = elements[i]
+            elements[i].x = old.x * sx
+            elements[i].y = old.y * sy
+            // Wide and tall layers stretch with the screen.
+            elements[i].w = old.w >= oldWidth * 0.8 ? old.w * sx : min(old.w, newWidth)
+            elements[i].h = old.h >= oldHeight * 0.8 ? old.h * sy : min(old.h, newHeight)
+        }
+        width = newWidth
+        height = newHeight
+    }
+
+    var isPhone: Bool { h > w && w < 600 }
+
+    mutating func usePreferredPhoneSize() {
+        let size = PhoneSize.preferred
+        if isPhone && (w != size.w || h != size.h) { resize(size.w, size.h) }
+    }
+}
+
 // Fits a new layer to the size of the screen it is added to.
 func fitted(_ element: Element, on screen: Frame) -> Element {
     var e = element
@@ -1241,8 +1300,12 @@ struct HomeView: View {
     }
 
     private func create(_ project: Project) {
-        store.add(project)
-        store.editing = project.id
+        var sized = project
+        for i in sized.frames.indices {
+            sized.frames[i].usePreferredPhoneSize()
+        }
+        store.add(sized)
+        store.editing = sized.id
     }
 
     private func rename() {
@@ -1654,6 +1717,12 @@ struct SettingsView: View {
     @AppStorage("editorBack") private var editorBack = 30
     @AppStorage("outline") private var outline = 23
     @AppStorage("studioName") private var studioName = "Fiji Studio"
+    @AppStorage("resizeHandles") private var resizeHandles = false
+    @AppStorage("keepRatio") private var keepRatio = false
+    @AppStorage("handleSize") private var handleSize = 22.0
+    @AppStorage("phoneW") private var phoneW = 390.0
+    @AppStorage("phoneH") private var phoneH = 844.0
+    @AppStorage("fitMode") private var fitMode = FitMode.fit.rawValue
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1664,6 +1733,40 @@ struct SettingsView: View {
                     Swatches(title: "Accent colour", selection: $accent)
                     Swatches(title: "Editor background", selection: $editorBack)
                     Swatches(title: "Selection outline", selection: $outline)
+                }
+                Section("Resize on canvas") {
+                    Toggle("Drag corners to resize", isOn: $resizeHandles)
+                    if resizeHandles {
+                        Toggle("Keep shape (lock ratio)", isOn: $keepRatio)
+                        SliderRow(title: "Handle size", value: $handleSize, range: 14...40,
+                                  unlocked: 8...80)
+                    }
+                }
+                Section {
+                    Menu("Choose my phone") {
+                        Button("Detect this phone") {
+                            let screen = UIScreen.main.bounds.size
+                            phoneW = Double(min(screen.width, screen.height))
+                            phoneH = Double(max(screen.width, screen.height))
+                        }
+                        ForEach(PhoneSize.all) { phone in
+                            Button(phone.name) {
+                                phoneW = phone.w
+                                phoneH = phone.h
+                            }
+                        }
+                    }
+                    SliderRow(title: "Phone width", value: $phoneW, range: 320...460,
+                              unlocked: 200...590)
+                    SliderRow(title: "Phone height", value: $phoneH, range: 560...1000,
+                              unlocked: 600...2000)
+                    Picker("In prototypes", selection: $fitMode) {
+                        ForEach(FitMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    }
+                } header: {
+                    Text("Screen ratio: \(Int(phoneW)) x \(Int(phoneH))")
+                } footer: {
+                    Text("The size is used for new phone screens. To change an existing design, open Screen in the editor.")
                 }
                 Section {
                     Toggle("Unlock slider limits", isOn: $unlimited)
@@ -1716,6 +1819,12 @@ struct SettingsView: View {
         editorBack = 30
         outline = 23
         studioName = "Fiji Studio"
+        resizeHandles = false
+        keepRatio = false
+        handleSize = 22
+        phoneW = 390
+        phoneH = 844
+        fitMode = FitMode.fit.rawValue
     }
 }
 
@@ -2902,6 +3011,7 @@ final class EditorModel: ObservableObject {
     func append(_ new: Frame) {
         checkpoint()
         var screen = new
+        screen.usePreferredPhoneSize()
         // Keep only one home screen.
         if project.frames.contains(where: { $0.isHome == true }) { screen.isHome = nil }
         project.frames.append(screen)
@@ -2958,22 +3068,15 @@ final class EditorModel: ObservableObject {
         frame.height = height
     }
 
-    // Changes the screen size and keeps layers in the same relative places.
     func resize(_ width: Double, _ height: Double) {
-        let sx = width / frame.w
-        let sy = height / frame.h
-        var screen = frame
-        for i in screen.elements.indices {
-            let old = screen.elements[i]
-            let fill = old.w >= screen.w && old.h >= screen.h
-            screen.elements[i].x = old.x * sx
-            screen.elements[i].y = old.y * sy
-            screen.elements[i].w = fill ? width : min(old.w, width)
-            screen.elements[i].h = fill ? height : min(old.h, height)
+        frame.resize(width, height)
+    }
+
+    func usePhoneSizeEverywhere() {
+        checkpoint()
+        for i in project.frames.indices {
+            project.frames[i].usePreferredPhoneSize()
         }
-        screen.width = width
-        screen.height = height
-        frame = screen
     }
 
     func moveFrame(to target: Int) {
@@ -3179,7 +3282,9 @@ struct EditorView: View {
     private var addScreenMenu: some View {
         Menu("+ Screen") {
             Button("Blank screen") { model.addFrame(copying: false) }
-            Button("Blank phone screen") { model.addSized(390, 844) }
+            Button("Blank phone screen") {
+                model.addSized(PhoneSize.preferred.w, PhoneSize.preferred.h)
+            }
             Button("Blank PC screen") { model.addSized(960, 540) }
             Menu("OS screens") {
                 Button("Boot screen") { model.append(OSKit.boot(model.project.name, next: nil)) }
@@ -3292,12 +3397,21 @@ struct CanvasView: View {
     @State private var pan = CGSize.zero
     @GestureState private var pinch: CGFloat = 1
     @GestureState private var moving = CGSize.zero
+    @State private var resizing: Element?
+    @AppStorage("resizeHandles") private var resizeHandles = false
+    @AppStorage("keepRatio") private var keepRatio = false
+    @AppStorage("handleSize") private var handleSize = 22.0
 
     var body: some View {
         GeometryReader { geo in
             let fit = max(0.1, min((geo.size.width - 24) / model.frame.size.width,
                                    (geo.size.height - 16) / model.frame.size.height))
-            board
+            ZStack {
+                board
+                handles(scale: fit * zoom * pinch)
+            }
+                .frame(width: model.frame.size.width, height: model.frame.size.height)
+                .coordinateSpace(name: "canvas")
                 .scaleEffect(fit * zoom * pinch)
                 .position(x: geo.size.width / 2 + pan.width + moving.width,
                           y: geo.size.height / 2 + pan.height + moving.height)
@@ -3314,6 +3428,68 @@ struct CanvasView: View {
         .onChange(of: model.frame.size.width) { _ in
             zoom = 1
             pan = .zero
+        }
+    }
+
+    // Corner dots for resizing the selected layer.
+    @ViewBuilder private func handles(scale: CGFloat) -> some View {
+        if resizeHandles, let element = model.element, !element.locked {
+            let dot = handleSize / Double(max(0.05, scale))
+            ForEach(0..<4, id: \.self) { corner in
+                handle(element, corner: corner, dot: dot)
+            }
+        }
+    }
+
+    // Corners: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    private func handle(_ element: Element, corner: Int, dot: Double) -> some View {
+        let right: Double = corner % 2 == 1 ? 1 : -1
+        let down: Double = corner > 1 ? 1 : -1
+        // Dots stay inside the screen so large layers can still be resized.
+        let half = dot / 2
+        let px = min(model.frame.w - half, max(half, element.x + right * element.w / 2))
+        let py = min(model.frame.h - half, max(half, element.y + down * element.h / 2))
+        return Circle()
+            .fill(Color.white)
+            .overlay(Circle().stroke(swatch(outline), lineWidth: dot * 0.18))
+            .frame(width: dot, height: dot)
+            .contentShape(Circle().inset(by: -dot * 0.35))
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
+                    .onChanged { value in
+                        resize(element, right: right, down: down, by: value.translation)
+                    }
+                    .onEnded { _ in resizing = nil }
+            )
+            .position(x: px, y: py)
+    }
+
+    // The opposite corner stays where it is.
+    private func resize(_ element: Element, right: Double, down: Double, by move: CGSize) {
+        if resizing == nil {
+            model.checkpoint()
+            resizing = element
+        }
+        guard let start = resizing else { return }
+        var width = start.w + right * Double(move.width)
+        var height = start.h + down * Double(move.height)
+        let unit = snap ? max(1, snapStep) : 1
+        width = max(4, (width / unit).rounded() * unit)
+        height = max(4, (height / unit).rounded() * unit)
+        if keepRatio && start.w > 0 && start.h > 0 {
+            let across = width / start.w
+            let along = height / start.h
+            let factor = abs(across - 1) > abs(along - 1) ? across : along
+            width = max(4, start.w * factor)
+            height = max(4, start.h * factor)
+        }
+        let x = start.x + right * (width - start.w) / 2
+        let y = start.y + down * (height - start.h) / 2
+        model.change(start.id) {
+            $0.w = width
+            $0.h = height
+            $0.x = x
+            $0.y = y
         }
     }
 
@@ -3337,7 +3513,6 @@ struct CanvasView: View {
             if grid { gridLines }
         }
         .frame(width: model.frame.size.width, height: model.frame.size.height)
-        .coordinateSpace(name: "canvas")
         .clipped()
         .border(Color.gray.opacity(0.5))
     }
@@ -4295,11 +4470,19 @@ struct ScreenView: View {
                 }
                 Section("Screen size: \(Int(model.frame.w)) x \(Int(model.frame.h))") {
                     Menu("Choose a size") {
-                        Button("Phone") { model.resize(390, 844) }
+                        Button("My phone (from Settings)") {
+                            model.resize(PhoneSize.preferred.w, PhoneSize.preferred.h)
+                        }
+                        ForEach(PhoneSize.all) { phone in
+                            Button(phone.name) { model.resize(phone.w, phone.h) }
+                        }
                         Button("Tablet") { model.resize(820, 1180) }
                         Button("PC wide 16:9") { model.resize(960, 540) }
                         Button("PC classic 4:3") { model.resize(800, 600) }
                         Button("PC ultrawide") { model.resize(1260, 540) }
+                    }
+                    Button("Use my phone size on all phone screens") {
+                        model.usePhoneSizeEverywhere()
                     }
                     SliderRow(title: "Width", value: Binding(
                         get: { model.frame.w },
@@ -4360,7 +4543,10 @@ struct LabsView: View {
                 Section {
                     TextField("Jailbreak name", text: $name)
                     Button("Generate a random jailbreak") {
-                        let project = Templates.random(name: name)
+                        var project = Templates.random(name: name)
+                        for i in project.frames.indices {
+                            project.frames[i].usePreferredPhoneSize()
+                        }
                         store.add(project)
                         store.editing = project.id
                         dismiss()
@@ -4683,6 +4869,7 @@ struct PlayerView: View {
     @State private var particlesOff = false
     @State private var burstStart: Date?
     @State private var heading: UUID?
+    @AppStorage("fitMode") private var fitMode = FitMode.fit.rawValue
     @State private var moved: [UUID: CGSize] = [:]
     @State private var dragStart: CGSize?
     @State private var order: [UUID: Double] = [:]
@@ -4715,7 +4902,12 @@ struct PlayerView: View {
             let turned = size.width > size.height && geo.size.height > geo.size.width
             let roomW = turned ? geo.size.height : geo.size.width
             let roomH = turned ? geo.size.width : geo.size.height
-            let scale = min(roomW / size.width, roomH / size.height)
+            let across = roomW / size.width
+            let along = roomH / size.height
+            let mode = FitMode(rawValue: fitMode) ?? .fit
+            let even = mode == .fill ? max(across, along) : min(across, along)
+            let scaleX = mode == .stretch ? across : even
+            let scaleY = mode == .stretch ? along : even
             ZStack {
                 Backdrop(screen: frame)
                 ZStack {
@@ -4726,7 +4918,7 @@ struct PlayerView: View {
                 .frame(width: size.width, height: size.height)
                 .modifier(ShakeEffect(amount: shakes))
                 .clipped()
-                .scaleEffect(scale)
+                .scaleEffect(x: scaleX, y: scaleY)
                 .rotationEffect(.degrees(turned ? 90 : 0))
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 .blur(radius: receding ? 24 : 0)
