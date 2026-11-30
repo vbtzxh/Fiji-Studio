@@ -1291,6 +1291,10 @@ struct HomeView: View {
                     }
                     Text("Your projects are also backed up in the Files app.")
                         .font(.caption).foregroundStyle(.tertiary)
+                    Text("Made By Vsak Tech and Nober Tech")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -2005,6 +2009,9 @@ struct SettingsView: View {
                     SliderRow(title: "Loading time (s)", value: $respringTime, range: 0.5...6,
                               step: 0.5, unlocked: 0.3...60)
                     Toggle("Lock screen afterwards", isOn: $respringLock)
+                }
+                Section("Credits") {
+                    Text("Made By Vsak Tech and Nober Tech")
                 }
                 Button("Reset settings", role: .destructive) { reset() }
             }
