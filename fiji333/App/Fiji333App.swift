@@ -950,12 +950,24 @@ final class Store: ObservableObject {
 enum Vault {
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Fiji Projects", isDirectory: true)
+    }
+    // Older builds stored the library directly in Documents. Preserve and migrate it.
+    static var legacyLibrary: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("fijistudio.json")
     }
     static var library: URL { root.appendingPathComponent("fijistudio.json") }
     static var autosave: URL { root.appendingPathComponent("Autosave", isDirectory: true) }
     static var backups: URL { root.appendingPathComponent("Backups", isDirectory: true) }
 
     static func prepare() {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // Migrate the library created by earlier builds without overwriting newer data.
+        if !FileManager.default.fileExists(atPath: library.path),
+           FileManager.default.fileExists(atPath: legacyLibrary.path) {
+            try? FileManager.default.copyItem(at: legacyLibrary, to: library)
+        }
         for folder in [autosave, backups] {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -1194,7 +1206,7 @@ struct HomeView: View {
                         Text("Fiji Studio").font(.system(size: 32, weight: .bold, design: .rounded))
                         Text("Create, customise and preview your projects.")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Text("VERSION 1.3").font(.caption2.weight(.bold)).tracking(1.5)
+                        Text("VERSION 1.4").font(.caption2.weight(.bold)).tracking(1.5)
                             .foregroundStyle(.secondary)
                     }.padding(.top, 12)
 
@@ -1203,7 +1215,8 @@ struct HomeView: View {
                             Label("New file", systemImage: "plus")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.34), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
 
@@ -1227,7 +1240,8 @@ struct HomeView: View {
                                 .labelStyle(.titleAndIcon)
                                 .frame(maxWidth: .infinity, minHeight: 50)
                                 .contentShape(RoundedRectangle(cornerRadius: 16))
-                                .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.30), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
 
@@ -1235,7 +1249,8 @@ struct HomeView: View {
                             Label("Import", systemImage: "square.and.arrow.down")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.30), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1291,10 +1306,6 @@ struct HomeView: View {
                     }
                     Text("Your projects are also backed up in the Files app.")
                         .font(.caption).foregroundStyle(.tertiary)
-                    Text("Made By Vsak Tech and Nober Tech")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 6)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -1305,34 +1316,74 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("Fiji Studio 1.3").font(.headline.weight(.semibold))
+                    Text("Fiji Studio 1.4").font(.headline.weight(.semibold))
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showMoreMenu = true
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 34)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
+                            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.38), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("More")
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
-                    Label("Projects", systemImage: "square.grid.2x2.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                    Button { showMoreMenu = true } label: {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            store.editing = nil
+                        }
+                    } label: {
+                        Label("Projects", systemImage: "square.grid.2x2.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            showMoreMenu = true
+                        }
+                    } label: {
                         Label("More", systemImage: "ellipsis.circle")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .contentShape(Rectangle())
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 7)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .frame(maxWidth: 310)
                 .background {
                     if #available(iOS 26.0, *) {
-                        Capsule().fill(.clear).glassEffect(.regular, in: Capsule())
+                        Capsule().fill(.clear).glassEffect(.regular.interactive(), in: Capsule())
                     } else {
                         Capsule().fill(.ultraThinMaterial)
                     }
                 }
-                .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.14)).frame(height: 1).padding(.horizontal, 12) }
+                .overlay {
+                    Capsule().strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.72), .white.opacity(0.16),
+                                                .white.opacity(0.42)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+                }
+                .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 6)
+                .padding(.horizontal, 22)
+                .padding(.top, 5)
+                .padding(.bottom, 7)
+                .frame(maxWidth: .infinity)
             }
             .sheet(isPresented: $showMoreMenu) {
                 MorePage(
@@ -1359,8 +1410,9 @@ struct HomeView: View {
                         copy.name += " copy"
                         addProject(copy)
                     }
-                    Button("Save to Files") { saveFile(project) }
-                    Button("Share") { shareFile(project) }
+                    Button("Save JSON to Files") { saveFile(project) }
+                    Button("Share JSON…") { shareFile(project) }
+                    Button("Copy JSON to clipboard") { export(project) }
                     Button("Delete", role: .destructive) { deleting = project }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -1907,7 +1959,7 @@ struct MorePage: View {
                     Button(action: onSaveAll) { Label("Save all designs to Files", systemImage: "folder") }
                 }
                 Section("About") {
-                    Button(action: onAbout) { Label("About Fiji Studio 1.3", systemImage: "info.circle") }
+                    Button(action: onAbout) { Label("About Fiji Studio 1.4", systemImage: "info.circle") }
                 }
             }
             .navigationTitle("More")
@@ -2009,9 +2061,6 @@ struct SettingsView: View {
                     SliderRow(title: "Loading time (s)", value: $respringTime, range: 0.5...6,
                               step: 0.5, unlocked: 0.3...60)
                     Toggle("Lock screen afterwards", isOn: $respringLock)
-                }
-                Section("Credits") {
-                    Text("Made By Vsak Tech and Nober Tech")
                 }
                 Button("Reset settings", role: .destructive) { reset() }
             }
@@ -3623,7 +3672,7 @@ struct AIChatView: View {
         errorText = nil
         draft = ""
         isSending = true
-        status = "Sending request directly to \(provider.rawValue)…"
+        status = "Connecting to \(provider.rawValue)… (up to 55 seconds)"
         chats[index].provider = provider
         chats[index].model = modelName
         if chats[index].title == "New chat" { chats[index].title = String(prompt.prefix(36)) }
@@ -3647,8 +3696,13 @@ struct AIChatView: View {
             status = "Response received"
             persistChats()
         } catch {
-            errorText = error.localizedDescription
-            chats[index].messages.append(AIChatMessage(role: "assistant", content: "Request failed: \(error.localizedDescription)"))
+            let nsError = error as NSError
+            let detail = nsError.code == NSURLErrorTimedOut
+                ? "The request timed out after 55 seconds. Check your internet connection, API key, provider status and exact model name."
+                : error.localizedDescription
+            errorText = detail
+            status = "Request failed"
+            chats[index].messages.append(AIChatMessage(role: "assistant", content: "Request failed: \(detail)"))
             persistChats()
         }
         isSending = false
@@ -3715,9 +3769,16 @@ enum AITransport {
                     "contents": messages.map { ["role": $0.role == "assistant" ? "model" : "user", "parts": [["text": $0.content]]] }]
         }
         request.httpMethod = "POST"
+        request.timeoutInterval = 55
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 55
+        configuration.timeoutIntervalForResource = 70
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw NSError(domain: "FijiAI", code: 1, userInfo: [NSLocalizedDescriptionKey: "No response from provider."]) }
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(data: data, encoding: .utf8) ?? "Unknown provider error"
@@ -3729,7 +3790,12 @@ enum AITransport {
             let output = json["output"] as? [[String: Any]] ?? []
             let texts = output.flatMap { $0["content"] as? [[String: Any]] ?? [] }
                 .compactMap { $0["text"] as? String }
-            return texts.joined(separator: "\n")
+            if !texts.isEmpty { return texts.joined(separator: "\n") }
+            if let outputText = json["output_text"] as? String, !outputText.isEmpty {
+                return outputText
+            }
+            throw NSError(domain: "FijiAI", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "OpenAI returned no text. Check that the model name supports the Responses API."])
         case .grok:
             let choices = json["choices"] as? [[String: Any]] ?? []
             let message = choices.first?["message"] as? [String: Any]
@@ -3854,22 +3920,31 @@ struct EditorView: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             Button("Files") { store.flush(); store.editing = nil }
-                .frame(minWidth: 48, minHeight: 44)
-                .contentShape(Rectangle())
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.42), lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+                .buttonStyle(.plain)
             Spacer()
             Text(model.project.name).bold().lineLimit(1)
             Spacer()
             Button { model.undo() } label: {
                 Image(systemName: "arrow.uturn.backward")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .frame(width: 42, height: 42)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.36), lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
             }
             .disabled(model.past.isEmpty)
             .accessibilityLabel("Undo")
             Button { model.redo() } label: {
                 Image(systemName: "arrow.uturn.forward")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .frame(width: 42, height: 42)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.36), lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
             }
             .disabled(!model.canRedo)
             .accessibilityLabel("Redo")
@@ -3879,8 +3954,10 @@ struct EditorView: View {
                 Button("Share screen as PNG") { exportScreen(share: true) }
             } label: {
                 Image(systemName: "square.and.arrow.up")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .frame(width: 42, height: 42)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.36), lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
             }
                 .accessibilityLabel("Export")
             Button {
